@@ -29,11 +29,15 @@
 #endif
 
 // C++ includes
+#include <array>
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest/doctest.h>
+#include <memory_resource>
+#include <sstream>
 
 // ct includes
 #include <ctree/ctree.hpp>
+#include <ctree/memory_profile.hpp>
 
 template <typename data_t, typename metadata_t, typename... keys_t>
 using ctree = classtree::ctree<data_t, metadata_t, keys_t...>;
@@ -80,6 +84,31 @@ TEST_CASE("Tree sizes")
 	static_assert(sizeof(ctree<sstring, void, sstring, char, char>) == 40);
 	static_assert(sizeof(ctree<sstring, int, sstring, char, int>) == 40);
 	static_assert(sizeof(ctree<sstring, int, sstring, int, sstring>) == 40);
+}
+
+TEST_CASE("Byte counts use live sizes, not spare capacity")
+{
+	{
+		classtree::ctree<int, void> t;
+		t.reserve(32);
+		t.add(7);
+
+		CHECK(t.capacity() >= 32);
+		CHECK_EQ(t.num_bytes(), sizeof(int));
+		CHECK_EQ(t.template total_bytes<true>(), sizeof(int));
+		CHECK(t.num_capacity_bytes() > t.num_bytes());
+	}
+
+	{
+		classtree::ctree<char, void, int> t;
+		t.add('x', 1);
+
+		CHECK_EQ(t.num_bytes(), sizeof(typename decltype(t)::subtree_t));
+		CHECK_EQ(
+			t.template total_bytes<true>(),
+			sizeof(typename decltype(t)::subtree_t) + sizeof(char)
+		);
+	}
 }
 
 TEST_CASE("Leaf t")
@@ -161,18 +190,18 @@ TEST_CASE("1-level t")
 
 		// 1 branch
 		t.add('a', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 41);
 		CHECK_EQ(t.template total_bytes<false>(), 41);
 		t.add('b', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 42);
 		CHECK_EQ(t.template total_bytes<false>(), 42);
 		t.add('c', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 43);
 		CHECK_EQ(t.template total_bytes<false>(), 43);
 
 		// 2 branches
 		t.add('d', 2);
-		CHECK_EQ(t.template total_bytes<true>(), 96);
+		CHECK_EQ(t.template total_bytes<true>(), 84);
 		CHECK_EQ(t.template total_bytes<false>(), 84);
 	}
 
@@ -184,47 +213,89 @@ TEST_CASE("1-level t")
 
 		// 1 branch
 		t.add('1', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 41);
 		CHECK_EQ(t.template total_bytes<false>(), 41);
 		t.add('2', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 42);
 		CHECK_EQ(t.template total_bytes<false>(), 42);
 		t.add('3', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 43);
 		CHECK_EQ(t.template total_bytes<false>(), 43);
 		t.add('4', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 44);
 		CHECK_EQ(t.template total_bytes<false>(), 44);
 		t.add('5', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 45);
 		CHECK_EQ(t.template total_bytes<false>(), 45);
 		t.add('6', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 46);
 		CHECK_EQ(t.template total_bytes<false>(), 46);
 		t.add('7', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 48);
+		CHECK_EQ(t.template total_bytes<true>(), 47);
 		CHECK_EQ(t.template total_bytes<false>(), 47);
 		t.add('8', 1);
 		CHECK_EQ(t.template total_bytes<true>(), 48);
 		CHECK_EQ(t.template total_bytes<false>(), 48);
 		t.add('9', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 56);
+		CHECK_EQ(t.template total_bytes<true>(), 49);
 		CHECK_EQ(t.template total_bytes<false>(), 49);
 		t.add('A', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 56);
+		CHECK_EQ(t.template total_bytes<true>(), 50);
 		CHECK_EQ(t.template total_bytes<false>(), 50);
 		t.add('B', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 56);
+		CHECK_EQ(t.template total_bytes<true>(), 51);
 		CHECK_EQ(t.template total_bytes<false>(), 51);
 		t.add('C', 1);
-		CHECK_EQ(t.template total_bytes<true>(), 56);
+		CHECK_EQ(t.template total_bytes<true>(), 52);
 		CHECK_EQ(t.template total_bytes<false>(), 52);
 
 		// 2 branches
 		t.add('d', 2);
-		CHECK_EQ(t.template total_bytes<true>(), 104);
+		CHECK_EQ(t.template total_bytes<true>(), 93);
 		CHECK_EQ(t.template total_bytes<false>(), 93);
 	}
+}
+
+TEST_CASE("Alignment for over-aligned leaf storage")
+{
+	struct alignas(64) over_aligned_value {
+		unsigned char value{};
+	};
+
+	using tree_t = classtree::ctree<over_aligned_value, void, int>;
+	tree_t t;
+	t.add_empty<false>(over_aligned_value{}, 1);
+
+	const size_t node_bytes = sizeof(typename tree_t::subtree_t);
+	const size_t leaf_offset =
+		(node_bytes + alignof(over_aligned_value) - 1) /
+		alignof(over_aligned_value) * alignof(over_aligned_value);
+
+	CHECK_EQ(t.num_bytes(), node_bytes);
+	CHECK_EQ(t.get_child(0).num_bytes(), sizeof(over_aligned_value));
+	CHECK_EQ(
+		t.template total_bytes<false>(),
+		node_bytes + sizeof(over_aligned_value)
+	);
+	CHECK_EQ(
+		t.template total_bytes<true>(),
+		leaf_offset + sizeof(over_aligned_value)
+	);
+
+	std::stringstream profile;
+	classtree::output_profile<true>(t, profile);
+	size_t profile_bytes;
+	profile >> profile_bytes;
+	CHECK_EQ(profile_bytes, t.template total_bytes<true>());
+
+	alignas(64) std::array<std::byte, 256> storage{};
+	std::pmr::monotonic_buffer_resource arena(
+		storage.data(), profile_bytes, std::pmr::null_memory_resource()
+	);
+	tree_t initialized;
+	classtree::initialize(initialized, profile, &arena);
+	CHECK_EQ(initialized.capacity(), 1);
+	CHECK_EQ(initialized.get_child(0).capacity(), 1);
 }
 
 int main(int argc, char **argv)
