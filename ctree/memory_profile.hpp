@@ -79,8 +79,10 @@ void output_profile(
 /**
  * @brief Writes to an output stream the memory profile of this tree.
  *
- * The memory profile is the total number of bytes of the tree plus the internal
- * memory profile of the tree (see @ref detail::output_profile).
+ * The memory profile starts with the bytes required for the tree's current
+ * vector sizes, followed by the internal memory profile of the tree (see
+ * @ref detail::output_profile). It excludes unused vector capacity and is
+ * intended to size vectors when reconstructing the tree with @ref initialize.
  * @tparam adjust_alignment Output size in bytes taking alignment into account.
  * @tparam output_t Type of the output stream.
  * @tparam data_t Type of the data stored in the leaves of the tree.
@@ -106,8 +108,10 @@ void output_profile(
 /**
  * @brief Writes to a file the memory profile of this tree.
  *
- * The memory profile is the total number of bytes of the tree plus the internal
- * memory profile of the tree (see @ref detail::output_profile).
+ * The memory profile starts with the bytes required for the tree's current
+ * vector sizes, followed by the internal memory profile of the tree (see
+ * @ref detail::output_profile). It excludes unused vector capacity and is
+ * intended to size vectors when reconstructing the tree with @ref initialize.
  * @tparam data_t Type of the data stored in the leaves of the tree.
  * @tparam metadata_t Type of the metadata stored in the leaves of the tree.
  * @tparam Ts Types of the keys of the tree.

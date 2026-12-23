@@ -271,10 +271,10 @@ public:
 	/**
 	 * @brief The number of bytes occupied by this leaf node.
 	 *
-	 * This only counts the number of bytes of the memory allocated for the data
-	 * and metadata (if any). Therefore, it counts bytes allocated in the heap,
-	 * while assuming that the variable of (*this) type is allocated in the stack.
-	 * This value is calculated.
+	 * Counts storage for the elements currently in the vector (its size), not
+	 * its capacity. This is the compact size recorded by a memory profile.
+	 * Dynamic storage owned by leaf elements and the object itself are not
+	 * included.
 	 * @returns The number of bytes that this node requires.
 	 */
 	[[nodiscard]] size_t num_bytes() const noexcept
@@ -284,19 +284,20 @@ public:
 	/**
 	 * @brief The number of bytes occupied by this tree.
 	 *
-	 * This only counts the number of bytes of the memory allocated for the data
-	 * and metadata (if any). Therefore, it counts bytes allocated in the heap,
-	 * while assuming that the variable of (*this) type is allocated in the stack.
-	 * This value is calculated.
+	 * Counts profile-sized storage for the leaf vector, based on its size
+	 * rather than capacity, including any padding needed to align its
+	 * allocation. Dynamic storage owned by leaf elements and the object
+	 * itself are not included.
 	 * @tparam adjust_alignment Adjust the number of bytes according to the alignment
-	 * of the child subtrees. Since there are no child subtrees in leaf nodes,
-	 * there is no adjustment to be made.
+	 * of the vector elements.
 	 * @returns The number of bytes that the tree rooted at this node requires.
 	 */
 	template <bool adjust_alignment = true>
 	[[nodiscard]] size_t total_bytes() const noexcept
 	{
-		return num_bytes();
+		size_t bytes = 0;
+		accumulate_bytes<adjust_alignment>(bytes);
+		return bytes;
 	}
 
 	/**
@@ -555,6 +556,21 @@ public:
 #endif
 
 private:
+
+	template <typename, typename, Comparable...>
+	friend class ctree;
+
+	template <bool adjust_alignment>
+	void accumulate_bytes(size_t& bytes) const noexcept
+	{
+		if (not m_data.empty()) {
+			if constexpr (adjust_alignment) {
+				const size_t align = alignof(leaf_element_t);
+				bytes += (align - (bytes % align)) % align;
+			}
+			bytes += num_bytes();
+		}
+	}
 
 	/**
 	 * @brief Ensure that the template parameters of this function are the
